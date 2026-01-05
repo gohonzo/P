@@ -9,6 +9,7 @@
 # ============================================================
 
 # === [ZONA 01: IMPORTS] ======================================
+import json
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -54,6 +55,60 @@ def _br(s: str) -> str:
 
 # ============================================================
 # === [ZONA 03: DEFAULTS (SOLO INICIALIZACIÓN BD)] ============
+# Paletas de temas (claro / oscuro / sistema) para varias estéticas.
+THEME_PRESETS = {
+    "Neón": {
+        "GUI_NAME": "Neón",
+        "ACCENT": "#8f00ff",
+        "PRIMARY": "#111827",
+        "SECONDARY": "#1f2937",
+        "TEXT": "#f9fafb",
+        "MUTED": "#9ca3af",
+    },
+    "Minimal": {
+        "GUI_NAME": "Minimal",
+        "ACCENT": "#10b981",
+        "PRIMARY": "#f9fafb",
+        "SECONDARY": "#e5e7eb",
+        "TEXT": "#111827",
+        "MUTED": "#6b7280",
+    },
+    "Vidrio": {
+        "GUI_NAME": "Vidrio",
+        "ACCENT": "#3b82f6",
+        "PRIMARY": "#0b1221",
+        "SECONDARY": "#132032",
+        "TEXT": "#e5edff",
+        "MUTED": "#9ca3af",
+    },
+}
+
+# Cada preset genera un archivo JSON temporal de CustomTkinter.
+def ensure_theme_files(base_dir: str) -> dict[str, str]:
+    os.makedirs(base_dir, exist_ok=True)
+    theme_files: dict[str, str] = {}
+
+    for name, palette in THEME_PRESETS.items():
+        theme_obj = {
+            "CTk": {
+                "fg_color": [palette["PRIMARY"], palette["SECONDARY"]],
+                "hover_color": palette["ACCENT"],
+                "text_color": [palette["TEXT"], palette["TEXT"]],
+                "text_color_disabled": palette["MUTED"],
+                "border_color": palette["ACCENT"],
+                "button_color": [palette["ACCENT"], palette["ACCENT"]],
+                "button_hover_color": [palette["ACCENT"], palette["ACCENT"]],
+                "progress_color": palette["ACCENT"],
+                "scrollbar_button_color": palette["ACCENT"],
+                "scrollbar_button_hover_color": palette["ACCENT"],
+            }
+        }
+        path = os.path.join(base_dir, f"theme_{name.lower()}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(theme_obj, f)
+        theme_files[name] = path
+    return theme_files
+
 DEFAULT_ISSUER = {
     "issuer_name": "Juan de Dios García Romero",
     "issuer_nif": "28629144D",
@@ -172,6 +227,27 @@ def init_db():
         );
     """)
     cur.execute("""
+        CREATE TABLE IF NOT EXISTS stock(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sku TEXT NOT NULL,
+            name TEXT NOT NULL,
+            qty INTEGER NOT NULL,
+            min_qty INTEGER NOT NULL,
+            price REAL NOT NULL,
+            location TEXT
+        );
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS agenda(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            start TEXT NOT NULL,
+            end TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            notes TEXT
+        );
+    """)
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS settings(
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -252,6 +328,78 @@ def delete_client(cid: int):
     con = db()
     cur = con.cursor()
     cur.execute("DELETE FROM clients WHERE id=?", (cid,))
+    con.commit()
+    con.close()
+
+# STOCK -------------------------------------------------------
+def list_stock():
+    con = db()
+    cur = con.cursor()
+    cur.execute("SELECT id, sku, name, qty, min_qty, price, location FROM stock ORDER BY name;")
+    rows = cur.fetchall()
+    con.close()
+    return rows
+
+def add_stock(sku: str, name: str, qty: int, min_qty: int, price: Decimal, location: str):
+    con = db()
+    cur = con.cursor()
+    cur.execute(
+        "INSERT INTO stock(sku,name,qty,min_qty,price,location) VALUES(?,?,?,?,?,?)",
+        (sku.strip(), name.strip(), qty, min_qty, float(price), location.strip()),
+    )
+    con.commit()
+    con.close()
+
+def update_stock(item_id: int, sku: str, name: str, qty: int, min_qty: int, price: Decimal, location: str):
+    con = db()
+    cur = con.cursor()
+    cur.execute(
+        "UPDATE stock SET sku=?, name=?, qty=?, min_qty=?, price=?, location=? WHERE id=?",
+        (sku.strip(), name.strip(), qty, min_qty, float(price), location.strip(), item_id),
+    )
+    con.commit()
+    con.close()
+
+def delete_stock(item_id: int):
+    con = db()
+    cur = con.cursor()
+    cur.execute("DELETE FROM stock WHERE id=?", (item_id,))
+    con.commit()
+    con.close()
+
+# AGENDA ------------------------------------------------------
+def list_events():
+    con = db()
+    cur = con.cursor()
+    cur.execute("SELECT id, title, start, end, kind, notes FROM agenda ORDER BY start;")
+    rows = cur.fetchall()
+    con.close()
+    return rows
+
+def add_event(title: str, start: str, end: str, kind: str, notes: str):
+    con = db()
+    cur = con.cursor()
+    cur.execute(
+        "INSERT INTO agenda(title,start,end,kind,notes) VALUES(?,?,?,?,?)",
+        (title.strip(), start.strip(), end.strip(), kind.strip(), notes.strip()),
+    )
+    con.commit()
+    con.close()
+
+def update_event(event_id: int, title: str, start: str, end: str, kind: str, notes: str):
+    con = db()
+    cur = con.cursor()
+    cur.execute(
+        "UPDATE agenda SET title=?, start=?, end=?, kind=?, notes=? WHERE id=?",
+        (title.strip(), start.strip(), end.strip(), kind.strip(), notes.strip(), event_id),
+    )
+    con.commit()
+    con.close()
+
+def delete_event(event_id: int):
+    con = db()
+    cur = con.cursor()
+    cur.execute("DELETE FROM agenda WHERE id=?", (event_id,))
     con.commit()
     con.close()
 
@@ -503,9 +651,10 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        # Apariencia global
-        ctk.set_appearance_mode("Dark")   # "Light" o "Dark"
-        ctk.set_default_color_theme("blue")  # puedes cambiarlo a "green" etc.
+        # Apariencia global + temas creativos
+        self.theme_files = ensure_theme_files(os.path.join(APP_DIR, "themes"))
+        ctk.set_appearance_mode("System")
+        ctk.set_default_color_theme(self.theme_files["Neón"])
 
         self.title("Facturador Pro — Facturas y Presupuestos")
         self.geometry("1180x820")
@@ -515,6 +664,10 @@ class App(ctk.CTk):
         self.clients = []
         self.work_lines: list[WorkLine] = []
         self.extras: list[tuple[str, Decimal]] = []
+        self.stock_rows = []
+        self.events = []
+
+        self._build_topbar()
 
         # Tabs
         self.tabs = ctk.CTkTabview(self, corner_radius=16)
@@ -525,6 +678,8 @@ class App(ctk.CTk):
         self.tab_clients = self.tabs.add("Clientes")
         self.tab_issuer = self.tabs.add("Emisor / Logo")
         self.tab_calc = self.tabs.add("Calculadora")
+        self.tab_stock = self.tabs.add("Stock / Almacén")
+        self.tab_agenda = self.tabs.add("Agenda / Calendario")
 
         # construir
         self._build_invoice_tab()
@@ -532,10 +687,39 @@ class App(ctk.CTk):
         self._build_clients_tab()
         self._build_issuer_tab()
         self._build_calc_tab()
+        self._build_stock_tab()
+        self._build_agenda_tab()
 
         # cargar datos
         self.refresh_clients()
         self._sync_numbers()
+        self._stock_reload()
+        self._agenda_reload()
+
+    def _build_topbar(self):
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(10, 2))
+
+        ctk.CTkLabel(top, text="Modo", font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(6, 8))
+        self.cb_mode = ctk.CTkComboBox(top, values=["System", "Light", "Dark"], width=120, corner_radius=12, command=self._apply_theme)
+        self.cb_mode.pack(side="left", padx=(0, 14))
+        self.cb_mode.set("System")
+
+        ctk.CTkLabel(top, text="Estética", font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(6, 8))
+        self.cb_palette = ctk.CTkComboBox(top, values=list(THEME_PRESETS.keys()), width=150, corner_radius=12, command=self._apply_theme)
+        self.cb_palette.pack(side="left", padx=(0, 14))
+        self.cb_palette.set("Neón")
+
+        ctk.CTkLabel(top, text="Multi-versión creativa: Neón · Minimal · Vidrio", text_color="#9aa3af").pack(side="left", padx=6)
+
+    def _apply_theme(self, _event=None):
+        mode = self.cb_mode.get()
+        palette = self.cb_palette.get()
+        try:
+            ctk.set_appearance_mode(mode)
+            ctk.set_default_color_theme(self.theme_files.get(palette, list(self.theme_files.values())[0]))
+        except Exception:
+            ctk.set_default_color_theme("blue")
 
     # ------------------------------
     # === [ZONA 10: WIDGETS COMUNES] =
@@ -1171,8 +1355,261 @@ class App(ctk.CTk):
         except Exception as e:
             show_error(f"No se pudo calcular: {e}")
 
+# ------------------------------
+# === [ZONA 19: STOCK / ALMACÉN] =
+    def _build_stock_tab(self):
+        _, body = self._card(self.tab_stock, "Control de stock avanzado")
+
+        row = ctk.CTkFrame(body, corner_radius=14)
+        row.pack(fill="x", padx=12, pady=12)
+
+        labels = [
+            ("SKU", 120, "e_stk_sku"),
+            ("Nombre", 260, "e_stk_name"),
+            ("Cantidad", 120, "e_stk_qty"),
+            ("Stock mínimo", 140, "e_stk_min"),
+            ("PVP (€)", 120, "e_stk_price"),
+            ("Ubicación", 200, "e_stk_loc"),
+        ]
+        for idx, (text, width, attr) in enumerate(labels):
+            ctk.CTkLabel(row, text=text).grid(row=0, column=idx*2, padx=8, pady=8, sticky="w")
+            entry = ctk.CTkEntry(row, width=width, corner_radius=12)
+            entry.grid(row=0, column=idx*2+1, padx=6, pady=8, sticky="w")
+            setattr(self, attr, entry)
+
+        actions = ctk.CTkFrame(body, corner_radius=14)
+        actions.pack(fill="x", padx=12, pady=(0, 12))
+
+        self.cb_stock = ctk.CTkComboBox(actions, values=[], width=420, corner_radius=12)
+        self.cb_stock.pack(side="left", padx=10, pady=10)
+        ctk.CTkButton(actions, text="Cargar", corner_radius=18, command=self._stock_load_selected).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Añadir / Clonar", corner_radius=18, command=self._stock_add).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Guardar", corner_radius=18, command=self._stock_update).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Borrar", corner_radius=18, fg_color="#b23b3b", hover_color="#8f2f2f", command=self._stock_delete).pack(side="left", padx=8, pady=10)
+
+        lists = ctk.CTkFrame(body, corner_radius=14)
+        lists.pack(fill="both", expand=True, padx=12, pady=10)
+
+        self.txt_stock = ctk.CTkTextbox(lists, corner_radius=12)
+        self.txt_stock.pack(fill="both", expand=True, padx=12, pady=12)
+
+        self.lbl_stock_alert = ctk.CTkLabel(body, text="Alertas de reposición: —", text_color="#f59e0b")
+        self.lbl_stock_alert.pack(anchor="w", padx=18, pady=(0, 10))
+
+    def _stock_reload(self):
+        self.stock_rows = list_stock()
+        values = [f"{sid} | {sku} | {name}" for sid, sku, name, *_ in self.stock_rows]
+        self.cb_stock.configure(values=values)
+        if values:
+            self.cb_stock.set(values[0])
+
+        self.txt_stock.delete("1.0", "end")
+        alerts = []
+        for sid, sku, name, qty, min_qty, price, loc in self.stock_rows:
+            flag = " ⚠️" if qty <= min_qty else ""
+            self.txt_stock.insert("end", f"- {name} ({sku}) | {qty} uds · Min {min_qty} · {d2(Decimal(price))} € | {loc or '—'}{flag}\n")
+            if qty <= min_qty:
+                alerts.append(f"{name} ({qty}/{min_qty})")
+        self.lbl_stock_alert.configure(text="Alertas de reposición: " + (", ".join(alerts) if alerts else "—"))
+
+    def _stock_load_selected(self):
+        if not self.cb_stock.get():
+            return
+        sid = int(self.cb_stock.get().split("|")[0].strip())
+        row = [r for r in self.stock_rows if r[0] == sid][0]
+        _, sku, name, qty, min_qty, price, loc = row
+        self.e_stk_sku.delete(0, "end"); self.e_stk_sku.insert(0, sku)
+        self.e_stk_name.delete(0, "end"); self.e_stk_name.insert(0, name)
+        self.e_stk_qty.delete(0, "end"); self.e_stk_qty.insert(0, str(qty))
+        self.e_stk_min.delete(0, "end"); self.e_stk_min.insert(0, str(min_qty))
+        self.e_stk_price.delete(0, "end"); self.e_stk_price.insert(0, str(price))
+        self.e_stk_loc.delete(0, "end"); self.e_stk_loc.insert(0, loc or "")
+
+    def _stock_form_values(self):
+        sku = self.e_stk_sku.get().strip()
+        name = self.e_stk_name.get().strip()
+        qty = self.e_stk_qty.get().strip()
+        min_qty = self.e_stk_min.get().strip()
+        price = self.e_stk_price.get().strip()
+        loc = self.e_stk_loc.get().strip()
+        if not sku or not name:
+            raise ValueError("Rellena SKU y Nombre.")
+        qty_i = int(qty)
+        min_i = int(min_qty)
+        price_d = d2(parse_decimal(price))
+        return sku, name, qty_i, min_i, price_d, loc
+
+    def _stock_add(self):
+        try:
+            vals = self._stock_form_values()
+            add_stock(*vals)
+            self._stock_reload()
+            show_ok("Artículo guardado.")
+        except Exception as e:
+            show_error(f"No se pudo guardar: {e}")
+
+    def _stock_update(self):
+        if not self.cb_stock.get():
+            show_error("Selecciona un artículo.")
+            return
+        sid = int(self.cb_stock.get().split("|")[0].strip())
+        try:
+            vals = self._stock_form_values()
+            update_stock(sid, *vals)
+            self._stock_reload()
+            show_ok("Artículo actualizado.")
+        except Exception as e:
+            show_error(f"No se pudo actualizar: {e}")
+
+    def _stock_delete(self):
+        if not self.cb_stock.get():
+            return
+        sid = int(self.cb_stock.get().split("|")[0].strip())
+        delete_stock(sid)
+        self._stock_reload()
+        show_ok("Artículo eliminado.")
+
+# ------------------------------
+# === [ZONA 20: AGENDA / CALENDARIO] =
+    def _build_agenda_tab(self):
+        _, body = self._card(self.tab_agenda, "Agenda de clientes, eventos y facturación")
+
+        form = ctk.CTkFrame(body, corner_radius=14)
+        form.pack(fill="x", padx=12, pady=12)
+
+        ctk.CTkLabel(form, text="Título").grid(row=0, column=0, padx=8, pady=8, sticky="w")
+        self.e_ev_title = ctk.CTkEntry(form, width=360, corner_radius=12)
+        self.e_ev_title.grid(row=0, column=1, padx=6, pady=8, sticky="w")
+
+        ctk.CTkLabel(form, text="Fecha inicio (DD/MM/AAAA)").grid(row=1, column=0, padx=8, pady=8, sticky="w")
+        self.e_ev_date_start = ctk.CTkEntry(form, width=150, corner_radius=12)
+        self.e_ev_date_start.grid(row=1, column=1, padx=6, pady=8, sticky="w")
+        self.e_ev_date_start.insert(0, datetime.now().strftime("%d/%m/%Y"))
+
+        ctk.CTkLabel(form, text="Hora inicio").grid(row=1, column=2, padx=8, pady=8, sticky="w")
+        self.e_ev_time_start = ctk.CTkEntry(form, width=110, corner_radius=12)
+        self.e_ev_time_start.grid(row=1, column=3, padx=6, pady=8, sticky="w")
+        self.e_ev_time_start.insert(0, "09:00")
+
+        ctk.CTkLabel(form, text="Fecha fin").grid(row=2, column=0, padx=8, pady=8, sticky="w")
+        self.e_ev_date_end = ctk.CTkEntry(form, width=150, corner_radius=12)
+        self.e_ev_date_end.grid(row=2, column=1, padx=6, pady=8, sticky="w")
+        self.e_ev_date_end.insert(0, datetime.now().strftime("%d/%m/%Y"))
+
+        ctk.CTkLabel(form, text="Hora fin").grid(row=2, column=2, padx=8, pady=8, sticky="w")
+        self.e_ev_time_end = ctk.CTkEntry(form, width=110, corner_radius=12)
+        self.e_ev_time_end.grid(row=2, column=3, padx=6, pady=8, sticky="w")
+        self.e_ev_time_end.insert(0, "10:00")
+
+        ctk.CTkLabel(form, text="Tipo").grid(row=3, column=0, padx=8, pady=8, sticky="w")
+        self.cb_ev_kind = ctk.CTkComboBox(form, values=["Reunión", "Entrega", "Cobro", "Instalación", "Otro"], width=160, corner_radius=12)
+        self.cb_ev_kind.grid(row=3, column=1, padx=6, pady=8, sticky="w")
+        self.cb_ev_kind.set("Reunión")
+
+        ctk.CTkLabel(form, text="Notas").grid(row=4, column=0, padx=8, pady=8, sticky="nw")
+        self.t_ev_notes = ctk.CTkTextbox(form, height=120, corner_radius=12)
+        self.t_ev_notes.grid(row=4, column=1, columnspan=3, padx=6, pady=8, sticky="we")
+
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        actions = ctk.CTkFrame(body, corner_radius=14)
+        actions.pack(fill="x", padx=12, pady=(0, 12))
+
+        self.cb_events = ctk.CTkComboBox(actions, values=[], width=420, corner_radius=12)
+        self.cb_events.pack(side="left", padx=10, pady=10)
+        ctk.CTkButton(actions, text="Cargar", corner_radius=18, command=self._agenda_load).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Añadir", corner_radius=18, command=self._agenda_add).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Guardar", corner_radius=18, command=self._agenda_update).pack(side="left", padx=8, pady=10)
+        ctk.CTkButton(actions, text="Borrar", corner_radius=18, fg_color="#b23b3b", hover_color="#8f2f2f", command=self._agenda_delete).pack(side="left", padx=8, pady=10)
+
+        lists = ctk.CTkFrame(body, corner_radius=14)
+        lists.pack(fill="both", expand=True, padx=12, pady=10)
+
+        self.txt_events = ctk.CTkTextbox(lists, corner_radius=12)
+        self.txt_events.pack(fill="both", expand=True, padx=12, pady=12)
+
+    def _parse_event_range(self):
+        def _dt(date_s: str, time_s: str) -> datetime:
+            return datetime.strptime(date_s.strip() + " " + time_s.strip(), "%d/%m/%Y %H:%M")
+        start_dt = _dt(self.e_ev_date_start.get(), self.e_ev_time_start.get())
+        end_dt = _dt(self.e_ev_date_end.get(), self.e_ev_time_end.get())
+        if end_dt <= start_dt:
+            raise ValueError("La fecha fin debe ser posterior a la inicio.")
+        return start_dt, end_dt
+
+    def _agenda_reload(self):
+        self.events = list_events()
+        values = [f"{eid} | {title}" for eid, title, *_ in self.events]
+        self.cb_events.configure(values=values)
+        if values:
+            self.cb_events.set(values[0])
+
+        self.txt_events.delete("1.0", "end")
+        for eid, title, start, end, kind, notes in self.events:
+            self.txt_events.insert("end", f"- {title} [{kind}] {start} → {end}\n  {notes or '—'}\n\n")
+
+    def _agenda_load(self):
+        if not self.cb_events.get():
+            return
+        eid = int(self.cb_events.get().split("|")[0].strip())
+        ev = [r for r in self.events if r[0] == eid][0]
+        _, title, start, end, kind, notes = ev
+        start_dt = datetime.fromisoformat(start)
+        end_dt = datetime.fromisoformat(end)
+        self.e_ev_title.delete(0, "end"); self.e_ev_title.insert(0, title)
+        self.e_ev_date_start.delete(0, "end"); self.e_ev_date_start.insert(0, start_dt.strftime("%d/%m/%Y"))
+        self.e_ev_time_start.delete(0, "end"); self.e_ev_time_start.insert(0, start_dt.strftime("%H:%M"))
+        self.e_ev_date_end.delete(0, "end"); self.e_ev_date_end.insert(0, end_dt.strftime("%d/%m/%Y"))
+        self.e_ev_time_end.delete(0, "end"); self.e_ev_time_end.insert(0, end_dt.strftime("%H:%M"))
+        self.cb_ev_kind.set(kind)
+        self.t_ev_notes.delete("1.0", "end"); self.t_ev_notes.insert("end", notes or "")
+
+    def _agenda_add(self):
+        try:
+            start_dt, end_dt = self._parse_event_range()
+            add_event(
+                self.e_ev_title.get().strip(),
+                start_dt.isoformat(),
+                end_dt.isoformat(),
+                self.cb_ev_kind.get(),
+                self.t_ev_notes.get("1.0", "end").strip(),
+            )
+            self._agenda_reload()
+            show_ok("Evento añadido.")
+        except Exception as e:
+            show_error(f"No se pudo añadir: {e}")
+
+    def _agenda_update(self):
+        if not self.cb_events.get():
+            show_error("Selecciona un evento.")
+            return
+        eid = int(self.cb_events.get().split("|")[0].strip())
+        try:
+            start_dt, end_dt = self._parse_event_range()
+            update_event(
+                eid,
+                self.e_ev_title.get().strip(),
+                start_dt.isoformat(),
+                end_dt.isoformat(),
+                self.cb_ev_kind.get(),
+                self.t_ev_notes.get("1.0", "end").strip(),
+            )
+            self._agenda_reload()
+            show_ok("Evento actualizado.")
+        except Exception as e:
+            show_error(f"No se pudo actualizar: {e}")
+
+    def _agenda_delete(self):
+        if not self.cb_events.get():
+            return
+        eid = int(self.cb_events.get().split("|")[0].strip())
+        delete_event(eid)
+        self._agenda_reload()
+        show_ok("Evento eliminado.")
+
 # ============================================================
-# === [ZONA 19: MAIN] =========================================
+# === [ZONA 21: MAIN] =========================================
 def main():
     init_db()
     app = App()
